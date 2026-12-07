@@ -1,0 +1,194 @@
+import fs from 'node:fs';
+import path from 'node:path';
+// steam-shortcut-editor ships no type declarations; see steam-shortcut-editor.d.ts for the ambient types.
+import {
+  parseFile as parseVdfFile,
+  writeFile as writeVdfFile,
+} from 'steam-shortcut-editor';
+import type { DetectedGame } from '../shared/types';
+import { shortcutsVdfPath, findSteamUserDataDirs } from './paths';
+
+export interface SteamShortcut {
+  AppName?: string;
+  appname?: string;
+  Exe?: string;
+  exe?: string;
+  StartDir?: string;
+  startdir?: string;
+  LaunchOptions?: string;
+  launchoptions?: string;
+  icon?: string;
+  IsHidden?: boolean;
+  AllowDesktopConfig?: boolean;
+  OpenVR?: boolean;
+  tags?: string[];
+  [key: string]: unknown;
+}
+
+interface ResolvedLaunch {
+  exePath: string;
+  startDir: string;
+  launchOptions: string;
+}
+
+/**
+ * Some sources (Nexus Launcher) share a single parameterized wrapper script across every game,
+ * telling them apart only via LaunchOptions — so the dedupe key below must include that, not just
+ * the exe path, or every game from that source would look like a duplicate of the first one added.
+ */
+export function resolveLaunch(game: DetectedGame): ResolvedLaunch {
+  if (game.launch.kind === 'script') {
+    const args = game.launch.args ?? [];
+    return {
+      exePath: game.launch.scriptPath,
+      startDir: path.dirname(game.launch.scriptPath),
+      launchOptions: args.map((a) => `"${a}"`).join(' '),
+    };
+  }
+  return {
+    exePath: game.launch.exePath,
+    startDir: game.launch.startDir,
+    launchOptions: '',
+  };
+}
+
+const PARSE_OPTIONS = { autoConvertArrays: true, autoConvertBooleans: true };
+
+function parseFile(filePath: string): Promise<{ shortcuts: SteamShortcut[] }> {
+  return new Promise((resolve, reject) => {
+    parseVdfFile(filePath, PARSE_OPTIONS, (err, obj) => {
+      if (err) return reject(err);
+      resolve({
+        shortcuts: (obj?.shortcuts as SteamShortcut[] | undefined) ?? [],
+      });
+    });
+  });
+}
+
+function writeFile(
+  filePath: string,
+  data: { shortcuts: SteamShortcut[] },
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    writeVdfFile(filePath, data, (err) => {
+      if (err) return reject(err);
+      resolve();
+    });
+  });
+}
+
+export function listSteamUserIds(): string[] {
+  return findSteamUserDataDirs();
+}
+
+export function pickDefaultSteamUserId(): string | null {
+  const ids = listSteamUserIds();
+  if (ids.length === 0) return null;
+  const withMtime = ids.map((id) => {
+    const p = shortcutsVdfPath(id);
+    const mtime = fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0;
+    return { id, mtime };
+  });
+  withMtime.sort((a, b) => b.mtime - a.mtime);
+  return withMtime[0].id;
+}
+
+export async function readShortcuts(
+  steamUserId: string,
+): Promise<SteamShortcut[]> {
+  const filePath = shortcutsVdfPath(steamUserId);
+  if (!fs.existsSync(filePath)) return [];
+  const { shortcuts } = await parseFile(filePath);
+  return shortcuts;
+}
+
+function stripQuotes(value: string | undefined): string {
+  if (!value) return '';
+  return value.replace(/^"|"$/g, '');
+}
+
+function normalizeTitle(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function launchKey(exePath: string, launchOptions: string): string {
+  return `${path.resolve(exePath)}|${launchOptions}`;
+}
+
+/** Marks each detected game as already-present if an existing shortcut runs the same exe+args, or has the same name. */
+export function markAlreadyInSteam(
+  games: DetectedGame[],
+  existing: SteamShortcut[],
+): void {
+  const existingKeys = new Set(
+    existing.map((s) =>
+      launchKey(
+        stripQuotes(s.Exe ?? s.exe),
+        stripQuotes(s.LaunchOptions ?? s.launchoptions),
+      ),
+    ),
+  );
+  const existingTitles = new Map(
+    existing.map((s) => [
+      normalizeTitle(String(s.AppName ?? s.appname ?? '')),
+      String(s.AppName ?? s.appname ?? ''),
+    ]),
+  );
+
+  for (const game of games) {
+    const { exePath, launchOptions } = resolveLaunch(game);
+    if (existingKeys.has(launchKey(exePath, launchOptions))) {
+      game.alreadyInSteam = true;
+      continue;
+    }
+    const titleMatch = existingTitles.get(normalizeTitle(game.title));
+    if (titleMatch) {
+      game.alreadyInSteam = true;
+      game.matchedExistingAppName = titleMatch;
+    }
+  }
+}
+
+export function backupShortcuts(steamUserId: string): string {
+  const filePath = shortcutsVdfPath(steamUserId);
+  const backupPath = `${filePath}.bak-${Date.now()}`;
+  if (fs.existsSync(filePath)) {
+    fs.copyFileSync(filePath, backupPath);
+  }
+  return backupPath;
+}
+
+export async function addGamesToSteam(
+  steamUserId: string,
+  games: DetectedGame[],
+): Promise<{ added: number; backupPath: string }> {
+  const filePath = shortcutsVdfPath(steamUserId);
+  const backupPath = backupShortcuts(steamUserId);
+
+  const existing = await readShortcuts(steamUserId);
+
+  let added = 0;
+  for (const game of games) {
+    const { exePath, startDir, launchOptions } = resolveLaunch(game);
+    // Steam's `icon` field wants a local file path; Hydra/Recomp coverUrl values are remote URLs
+    // and can't be used directly here, only Nexus's (a local extracted .png) qualifies.
+    const icon =
+      game.coverUrl && path.isAbsolute(game.coverUrl) ? game.coverUrl : '';
+
+    existing.push({
+      AppName: game.title,
+      exe: `"${exePath}"`,
+      StartDir: `"${startDir}"`,
+      LaunchOptions: launchOptions,
+      icon,
+      IsHidden: false,
+      AllowDesktopConfig: true,
+      OpenVR: false,
+      tags: [],
+    });
+    added += 1;
+  }
+
+  await writeFile(filePath, { shortcuts: existing });
+  return { added, backupPath };
+}

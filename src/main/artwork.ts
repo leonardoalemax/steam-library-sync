@@ -1,0 +1,170 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  ArtworkPreview,
+  ArtworkResult,
+  DetectedGame,
+  GridOption,
+} from '../shared/types';
+import { resolveLaunch } from './steamShortcuts';
+import { computeShortcutGridId } from './shortcutId';
+import { searchGames, listAssets, downloadToFile } from './steamGridDb';
+import { steamGridDir } from './paths';
+import { getCached, setCached } from './artworkCache';
+import { createLimiter } from './asyncQueue';
+
+const PORTRAIT_DIMENSIONS = '600x900';
+
+interface OtherAssetSpec {
+  kind: 'heroes' | 'logos' | 'icons';
+  suffix: string;
+}
+
+const OTHER_ASSET_SPECS: OtherAssetSpec[] = [
+  { kind: 'heroes', suffix: '_hero' },
+  { kind: 'logos', suffix: '_logo' },
+  { kind: 'icons', suffix: '_icon' },
+];
+
+function extensionFromUrl(url: string): string {
+  const match = /\.(png|jpe?g)(?:\?|$)/i.exec(url);
+  return match ? `.${match[1].toLowerCase()}` : '.png';
+}
+
+async function searchAndListGrids(
+  title: string,
+  apiKey: string,
+): Promise<{
+  sgdbId: number | null;
+  matches: Awaited<ReturnType<typeof searchGames>>;
+  grids: GridOption[];
+}> {
+  const matches = await searchGames(title, apiKey);
+  if (matches.length === 0) return { sgdbId: null, matches: [], grids: [] };
+  const sgdbId = matches[0].id;
+  const grids = await listAssets('grids', sgdbId, apiKey, PORTRAIT_DIMENSIONS);
+  return {
+    sgdbId,
+    matches,
+    grids: grids.length > 0 ? grids : await listAssets('grids', sgdbId, apiKey),
+  };
+}
+
+const previewLimiter = createLimiter(2);
+
+/** Looks up (or searches+caches) grid art candidates for a game, by its own title — used to populate thumbnails automatically. */
+export async function previewArtwork(
+  game: DetectedGame,
+  apiKey: string,
+): Promise<ArtworkPreview> {
+  const cached = getCached(game.title);
+  if (cached) {
+    return {
+      gameId: game.id,
+      sgdbId: cached.sgdbId,
+      matches: cached.matches,
+      grids: cached.grids,
+    };
+  }
+  const result = await previewLimiter(() =>
+    searchAndListGrids(game.title, apiKey),
+  );
+  setCached(game.title, result);
+  return { gameId: game.id, ...result };
+}
+
+/** Explicit re-search by an arbitrary term (modal "search again" box) — not cached under the game's own title. */
+export async function searchArtworkByTerm(
+  term: string,
+  apiKey: string,
+): Promise<Omit<ArtworkPreview, 'gameId'>> {
+  return searchAndListGrids(term, apiKey);
+}
+
+export async function listGridsForMatch(
+  sgdbId: number,
+  apiKey: string,
+): Promise<GridOption[]> {
+  const grids = await listAssets('grids', sgdbId, apiKey, PORTRAIT_DIMENSIONS);
+  return grids.length > 0 ? grids : listAssets('grids', sgdbId, apiKey);
+}
+
+/** Downloads a specific chosen grid image plus (best-effort) hero/logo/icon for the matched sgdb game. */
+export async function applyArtwork(
+  steamUserId: string,
+  game: DetectedGame,
+  sgdbId: number,
+  gridUrl: string,
+  apiKey: string,
+): Promise<ArtworkResult> {
+  const { exePath } = resolveLaunch(game);
+  const gridId = computeShortcutGridId(`"${exePath}"`, game.title);
+  const gridDir = steamGridDir(steamUserId);
+  fs.mkdirSync(gridDir, { recursive: true });
+
+  try {
+    await downloadToFile(
+      gridUrl,
+      path.join(gridDir, `${gridId}p${extensionFromUrl(gridUrl)}`),
+    );
+  } catch (err) {
+    return {
+      gameId: game.id,
+      ok: false,
+      message: `Falha ao baixar imagem: ${(err as Error).message}`,
+    };
+  }
+
+  for (const spec of OTHER_ASSET_SPECS) {
+    try {
+      const assets = await listAssets(spec.kind, sgdbId, apiKey);
+      const url = assets[0]?.url;
+      if (!url) continue;
+      await downloadToFile(
+        url,
+        path.join(gridDir, `${gridId}${spec.suffix}${extensionFromUrl(url)}`),
+      );
+    } catch {
+      // best-effort; the grid image chosen by the user already landed
+    }
+  }
+
+  return { gameId: game.id, ok: true };
+}
+
+/** Auto-fetch everything (grid + hero + logo + icon) right after adding a game, using the top SteamGridDB match. */
+export async function fetchArtworkForGame(
+  steamUserId: string,
+  game: DetectedGame,
+  apiKey: string,
+): Promise<ArtworkResult> {
+  const preview = await previewArtwork(game, apiKey);
+  if (!preview.sgdbId) {
+    return {
+      gameId: game.id,
+      ok: false,
+      message: 'Jogo não encontrado no SteamGridDB.',
+    };
+  }
+  const topGrid = preview.grids[0];
+  if (!topGrid) {
+    return {
+      gameId: game.id,
+      ok: false,
+      message: 'Nenhuma imagem disponível para este jogo no SteamGridDB.',
+    };
+  }
+  return applyArtwork(steamUserId, game, preview.sgdbId, topGrid.url, apiKey);
+}
+
+export async function fetchArtworkForGames(
+  steamUserId: string,
+  games: DetectedGame[],
+  apiKey: string,
+): Promise<ArtworkResult[]> {
+  const results: ArtworkResult[] = [];
+  for (const game of games) {
+    results.push(await fetchArtworkForGame(steamUserId, game, apiKey));
+  }
+  return results;
+}
