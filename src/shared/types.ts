@@ -49,6 +49,17 @@ export interface AddGamesResult {
   artwork: ArtworkResult[];
 }
 
+export interface ResyncGamesResult {
+  updated: number;
+  backupPath: string;
+  artwork: ArtworkResult[];
+}
+
+export interface RemoveGamesResult {
+  removed: number;
+  backupPath: string;
+}
+
 export interface SgdbMatch {
   id: number;
   name: string;
@@ -75,6 +86,8 @@ export interface SteamLibrarySyncApi {
   setSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>;
   scan: () => Promise<ScanResult>;
   addGames: (gameIds: string[]) => Promise<AddGamesResult>;
+  resyncGames: (gameIds: string[]) => Promise<ResyncGamesResult>;
+  removeGames: (gameIds: string[]) => Promise<RemoveGamesResult>;
   previewArtwork: (gameId: string) => Promise<ArtworkPreview>;
   searchArtwork: (term: string) => Promise<ArtworkPreview>;
   listGridsForMatch: (gameId: string, sgdbId: number) => Promise<GridOption[]>;

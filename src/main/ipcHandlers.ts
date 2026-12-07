@@ -17,6 +17,8 @@ import {
   readShortcuts,
   markAlreadyInSteam,
   addGamesToSteam,
+  updateGamesInSteam,
+  removeGamesFromSteam,
   listSteamUserIds,
 } from './steamShortcuts';
 import {
@@ -25,6 +27,7 @@ import {
   searchArtworkByTerm,
   listGridsForMatch,
   applyArtwork,
+  removeArtworkForGames,
 } from './artwork';
 
 let lastScan: Map<string, DetectedGame> = new Map();
@@ -124,6 +127,45 @@ export function registerIpcHandlers(): void {
       );
     }
     return { added, backupPath, artwork };
+  });
+
+  ipcMain.handle('resyncGames', async (_event, gameIds: string[]) => {
+    const settings = getSettings();
+    if (!settings.steamUserId) {
+      throw new Error('Nenhuma conta Steam selecionada.');
+    }
+    const games = gameIds
+      .map((id) => lastScan.get(id))
+      .filter((g): g is DetectedGame => Boolean(g));
+    const { updated, backupPath } = await updateGamesInSteam(
+      settings.steamUserId,
+      games,
+    );
+
+    let artwork: ArtworkResult[] = [];
+    if (settings.steamGridDbApiKey) {
+      artwork = await fetchArtworkForGames(
+        settings.steamUserId,
+        games,
+        settings.steamGridDbApiKey,
+        {
+          force: true,
+        },
+      );
+    }
+    return { updated, backupPath, artwork };
+  });
+
+  ipcMain.handle('removeGames', async (_event, gameIds: string[]) => {
+    const settings = getSettings();
+    if (!settings.steamUserId) {
+      throw new Error('Nenhuma conta Steam selecionada.');
+    }
+    const games = gameIds
+      .map((id) => lastScan.get(id))
+      .filter((g): g is DetectedGame => Boolean(g));
+    removeArtworkForGames(settings.steamUserId, games);
+    return removeGamesFromSteam(settings.steamUserId, games);
   });
 
   ipcMain.handle(

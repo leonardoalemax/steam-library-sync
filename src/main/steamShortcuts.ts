@@ -149,6 +149,27 @@ export function markAlreadyInSteam(
   }
 }
 
+/** Finds the index of the shortcut matching `game`, using the same identity rules as markAlreadyInSteam. */
+function findExistingShortcutIndex(
+  existing: SteamShortcut[],
+  game: DetectedGame,
+): number {
+  const { exePath, launchOptions } = resolveLaunch(game);
+  const key = launchKey(exePath, launchOptions);
+  const byExe = existing.findIndex(
+    (s) =>
+      launchKey(
+        stripQuotes(s.Exe ?? s.exe),
+        stripQuotes(s.LaunchOptions ?? s.launchoptions),
+      ) === key,
+  );
+  if (byExe !== -1) return byExe;
+  const normTitle = normalizeTitle(game.title);
+  return existing.findIndex(
+    (s) => normalizeTitle(String(s.AppName ?? s.appname ?? '')) === normTitle,
+  );
+}
+
 export function backupShortcuts(steamUserId: string): string {
   const filePath = shortcutsVdfPath(steamUserId);
   const backupPath = `${filePath}.bak-${Date.now()}`;
@@ -191,4 +212,57 @@ export async function addGamesToSteam(
 
   await writeFile(filePath, { shortcuts: existing });
   return { added, backupPath };
+}
+
+/** Updates the Exe/StartDir/LaunchOptions/AppName/icon of already-added shortcuts to match the current scan (e.g. after a launch-script or title fix), leaving user-set fields like tags/IsHidden alone. */
+export async function updateGamesInSteam(
+  steamUserId: string,
+  games: DetectedGame[],
+): Promise<{ updated: number; backupPath: string }> {
+  const filePath = shortcutsVdfPath(steamUserId);
+  const backupPath = backupShortcuts(steamUserId);
+  const existing = await readShortcuts(steamUserId);
+
+  let updated = 0;
+  for (const game of games) {
+    const idx = findExistingShortcutIndex(existing, game);
+    if (idx === -1) continue;
+    const { exePath, startDir, launchOptions } = resolveLaunch(game);
+    const icon =
+      game.coverUrl && path.isAbsolute(game.coverUrl)
+        ? game.coverUrl
+        : existing[idx].icon;
+    existing[idx] = {
+      ...existing[idx],
+      AppName: game.title,
+      exe: `"${exePath}"`,
+      StartDir: `"${startDir}"`,
+      LaunchOptions: launchOptions,
+      icon,
+    };
+    updated += 1;
+  }
+
+  await writeFile(filePath, { shortcuts: existing });
+  return { updated, backupPath };
+}
+
+/** Removes already-added shortcuts matching `games` from shortcuts.vdf. */
+export async function removeGamesFromSteam(
+  steamUserId: string,
+  games: DetectedGame[],
+): Promise<{ removed: number; backupPath: string }> {
+  const filePath = shortcutsVdfPath(steamUserId);
+  const backupPath = backupShortcuts(steamUserId);
+  const existing = await readShortcuts(steamUserId);
+
+  const toRemove = new Set<number>();
+  for (const game of games) {
+    const idx = findExistingShortcutIndex(existing, game);
+    if (idx !== -1) toRemove.add(idx);
+  }
+
+  const remaining = existing.filter((_, i) => !toRemove.has(i));
+  await writeFile(filePath, { shortcuts: remaining });
+  return { removed: toRemove.size, backupPath };
 }

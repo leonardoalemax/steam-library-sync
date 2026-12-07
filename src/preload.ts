@@ -7,6 +7,10 @@ const api: SteamLibrarySyncApi = {
     ipcRenderer.invoke('settings:set', partial),
   scan: () => ipcRenderer.invoke('scan'),
   addGames: (gameIds: string[]) => ipcRenderer.invoke('addGames', gameIds),
+  resyncGames: (gameIds: string[]) =>
+    ipcRenderer.invoke('resyncGames', gameIds),
+  removeGames: (gameIds: string[]) =>
+    ipcRenderer.invoke('removeGames', gameIds),
   previewArtwork: (gameId: string) =>
     ipcRenderer.invoke('previewArtwork', gameId),
   searchArtwork: (term: string) => ipcRenderer.invoke('searchArtwork', term),

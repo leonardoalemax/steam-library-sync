@@ -31,6 +31,13 @@ function extensionFromUrl(url: string): string {
   return match ? `.${match[1].toLowerCase()}` : '.png';
 }
 
+/** True if a portrait grid image already sits on disk for this game (manually chosen via the modal, or from a previous auto-fetch) — used to avoid clobbering a user's explicit pick when adding to Steam. */
+function hasExistingGridArt(gridDir: string, gridId: bigint): boolean {
+  return ['.png', '.jpg', '.jpeg'].some((ext) =>
+    fs.existsSync(path.join(gridDir, `${gridId}p${ext}`)),
+  );
+}
+
 async function searchAndListGrids(
   title: string,
   apiKey: string,
@@ -132,12 +139,26 @@ export async function applyArtwork(
   return { gameId: game.id, ok: true };
 }
 
-/** Auto-fetch everything (grid + hero + logo + icon) right after adding a game, using the top SteamGridDB match. */
+/**
+ * Auto-fetch everything (grid + hero + logo + icon) right after adding a game, reusing the search
+ * already done when its thumbnail was previewed in the list. If the user already picked a specific
+ * image via the art modal before adding, that file is already sitting in the grid folder — skip
+ * re-fetching so "Adicionar selecionados" doesn't clobber their choice with the default top result.
+ * Pass `force: true` (resync) to re-apply anyway — e.g. after a title change, since the grid id is
+ * derived from exe+title and a renamed shortcut needs art saved under its new id.
+ */
 export async function fetchArtworkForGame(
   steamUserId: string,
   game: DetectedGame,
   apiKey: string,
+  options: { force?: boolean } = {},
 ): Promise<ArtworkResult> {
+  const { exePath } = resolveLaunch(game);
+  const gridId = computeShortcutGridId(`"${exePath}"`, game.title);
+  if (!options.force && hasExistingGridArt(steamGridDir(steamUserId), gridId)) {
+    return { gameId: game.id, ok: true };
+  }
+
   const preview = await previewArtwork(game, apiKey);
   if (!preview.sgdbId) {
     return {
@@ -161,10 +182,37 @@ export async function fetchArtworkForGames(
   steamUserId: string,
   games: DetectedGame[],
   apiKey: string,
+  options: { force?: boolean } = {},
 ): Promise<ArtworkResult[]> {
   const results: ArtworkResult[] = [];
   for (const game of games) {
-    results.push(await fetchArtworkForGame(steamUserId, game, apiKey));
+    results.push(await fetchArtworkForGame(steamUserId, game, apiKey, options));
   }
   return results;
+}
+
+/** Deletes every grid/hero/logo/icon file saved for this game's shortcut id — used when removing it from Steam. */
+export function removeArtworkForGame(
+  steamUserId: string,
+  game: DetectedGame,
+): void {
+  const { exePath } = resolveLaunch(game);
+  const gridId = computeShortcutGridId(`"${exePath}"`, game.title).toString();
+  const gridDir = steamGridDir(steamUserId);
+  if (!fs.existsSync(gridDir)) return;
+  for (const file of fs.readdirSync(gridDir)) {
+    if (!file.startsWith(gridId)) continue;
+    try {
+      fs.unlinkSync(path.join(gridDir, file));
+    } catch {
+      // best-effort cleanup
+    }
+  }
+}
+
+export function removeArtworkForGames(
+  steamUserId: string,
+  games: DetectedGame[],
+): void {
+  for (const game of games) removeArtworkForGame(steamUserId, game);
 }

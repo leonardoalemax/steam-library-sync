@@ -194,6 +194,16 @@ button.secondary {
   cursor: pointer;
 }
 
+button.secondary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.secondary.danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
 .game-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

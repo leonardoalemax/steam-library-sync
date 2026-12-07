@@ -22,6 +22,8 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
   const [result, setResult] = useState<ScanResult | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
+  const [resyncing, setResyncing] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [previews, setPreviews] = useState<Map<string, PreviewState>>(
     new Map(),
@@ -102,8 +104,12 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
     });
   };
 
+  const selectedGamesInView = visibleGames.filter((g) => selected.has(g.id));
+  const selectedNew = selectedGamesInView.filter((g) => !g.alreadyInSteam);
+  const selectedExisting = selectedGamesInView.filter((g) => g.alreadyInSteam);
+
   const addSelected = async () => {
-    const ids = visibleGames.filter((g) => selected.has(g.id)).map((g) => g.id);
+    const ids = selectedNew.map((g) => g.id);
     setAdding(true);
     setStatusMessage(null);
     try {
@@ -123,7 +129,52 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
     }
   };
 
-  const selectedInView = visibleGames.filter((g) => selected.has(g.id)).length;
+  const resyncSelected = async () => {
+    const ids = selectedExisting.map((g) => g.id);
+    setResyncing(true);
+    setStatusMessage(null);
+    try {
+      const { updated, backupPath, artwork } =
+        await window.api.resyncGames(ids);
+      const artworkOk = artwork.filter((a) => a.ok).length;
+      const artworkNote = settings.steamGridDbApiKey
+        ? ` Capas reaplicadas em ${artworkOk}/${artwork.length} jogo(s).`
+        : '';
+      setStatusMessage(
+        `${updated} jogo(s) ressincronizado(s). Backup salvo em ${backupPath}.${artworkNote} Reinicie a Steam para ver as mudanças.`,
+      );
+      setPreviews(new Map());
+      await runScan();
+    } catch (err) {
+      setStatusMessage(`Falha ao ressincronizar: ${(err as Error).message}`);
+    } finally {
+      setResyncing(false);
+    }
+  };
+
+  const removeSelected = async () => {
+    if (
+      !window.confirm(
+        `Remover ${selectedExisting.length} jogo(s) da Steam? Isso também apaga as capas baixadas para eles.`,
+      )
+    ) {
+      return;
+    }
+    const ids = selectedExisting.map((g) => g.id);
+    setRemoving(true);
+    setStatusMessage(null);
+    try {
+      const { removed, backupPath } = await window.api.removeGames(ids);
+      setStatusMessage(
+        `${removed} jogo(s) removido(s) da Steam. Backup salvo em ${backupPath}. Reinicie a Steam para ver as mudanças.`,
+      );
+      await runScan();
+    } catch (err) {
+      setStatusMessage(`Falha ao remover: ${(err as Error).message}`);
+    } finally {
+      setRemoving(false);
+    }
+  };
   const title =
     sourceFilter === 'all' ? 'Todos os jogos' : SOURCE_LABELS[sourceFilter];
 
@@ -157,11 +208,38 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
           <button
             className="secondary"
             onClick={addSelected}
-            disabled={adding || selectedInView === 0 || !settings.steamUserId}
+            disabled={
+              adding || selectedNew.length === 0 || !settings.steamUserId
+            }
           >
             {adding
               ? 'Adicionando…'
-              : `Adicionar selecionados (${selectedInView})`}
+              : `Adicionar selecionados (${selectedNew.length})`}
+          </button>
+          <button
+            className="secondary"
+            onClick={resyncSelected}
+            disabled={
+              resyncing ||
+              selectedExisting.length === 0 ||
+              !settings.steamUserId
+            }
+            title="Atualiza o atalho da Steam e reaplica a capa para os jogos já adicionados que estão selecionados"
+          >
+            {resyncing
+              ? 'Ressincronizando…'
+              : `Ressincronizar (${selectedExisting.length})`}
+          </button>
+          <button
+            className="secondary danger"
+            onClick={removeSelected}
+            disabled={
+              removing || selectedExisting.length === 0 || !settings.steamUserId
+            }
+          >
+            {removing
+              ? 'Removendo…'
+              : `Remover da Steam (${selectedExisting.length})`}
           </button>
           {statusMessage && (
             <span className="status-line">{statusMessage}</span>
