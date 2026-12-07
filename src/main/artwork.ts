@@ -7,13 +7,14 @@ import type {
   GridOption,
 } from '../shared/types';
 import { resolveLaunch } from './steamShortcuts';
-import { computeShortcutGridId } from './shortcutId';
+import { computeShortcutIds } from './shortcutId';
 import { searchGames, listAssets, downloadToFile } from './steamGridDb';
 import { steamGridDir } from './paths';
 import { getCached, setCached } from './artworkCache';
 import { createLimiter } from './asyncQueue';
 
 const PORTRAIT_DIMENSIONS = '600x900';
+const LANDSCAPE_DIMENSIONS = '460x215,920x430';
 
 interface OtherAssetSpec {
   kind: 'heroes' | 'logos' | 'icons';
@@ -32,9 +33,9 @@ function extensionFromUrl(url: string): string {
 }
 
 /** True if a portrait grid image already sits on disk for this game (manually chosen via the modal, or from a previous auto-fetch) — used to avoid clobbering a user's explicit pick when adding to Steam. */
-function hasExistingGridArt(gridDir: string, gridId: bigint): boolean {
+function hasExistingGridArt(gridDir: string, legacyId: bigint): boolean {
   return ['.png', '.jpg', '.jpeg'].some((ext) =>
-    fs.existsSync(path.join(gridDir, `${gridId}p${ext}`)),
+    fs.existsSync(path.join(gridDir, `${legacyId}p${ext}`)),
   );
 }
 
@@ -96,7 +97,11 @@ export async function listGridsForMatch(
   return grids.length > 0 ? grids : listAssets('grids', sgdbId, apiKey);
 }
 
-/** Downloads a specific chosen grid image plus (best-effort) hero/logo/icon for the matched sgdb game. */
+/**
+ * Downloads a specific chosen grid image plus (best-effort) hero/logo/icon for the matched sgdb
+ * game, and a landscape grid for Big Picture mode. The library-view files (p/_hero/_logo/_icon)
+ * and the plain Big Picture file are NOT interchangeable — they use different ids (see shortcutId.ts).
+ */
 export async function applyArtwork(
   steamUserId: string,
   game: DetectedGame,
@@ -105,14 +110,17 @@ export async function applyArtwork(
   apiKey: string,
 ): Promise<ArtworkResult> {
   const { exePath } = resolveLaunch(game);
-  const gridId = computeShortcutGridId(`"${exePath}"`, game.title);
+  const { legacyId, bigPictureId } = computeShortcutIds(
+    `"${exePath}"`,
+    game.title,
+  );
   const gridDir = steamGridDir(steamUserId);
   fs.mkdirSync(gridDir, { recursive: true });
 
   try {
     await downloadToFile(
       gridUrl,
-      path.join(gridDir, `${gridId}p${extensionFromUrl(gridUrl)}`),
+      path.join(gridDir, `${legacyId}p${extensionFromUrl(gridUrl)}`),
     );
   } catch (err) {
     return {
@@ -129,11 +137,29 @@ export async function applyArtwork(
       if (!url) continue;
       await downloadToFile(
         url,
-        path.join(gridDir, `${gridId}${spec.suffix}${extensionFromUrl(url)}`),
+        path.join(gridDir, `${legacyId}${spec.suffix}${extensionFromUrl(url)}`),
       );
     } catch {
       // best-effort; the grid image chosen by the user already landed
     }
+  }
+
+  try {
+    const landscape = await listAssets(
+      'grids',
+      sgdbId,
+      apiKey,
+      LANDSCAPE_DIMENSIONS,
+    );
+    const url = landscape[0]?.url;
+    if (url) {
+      await downloadToFile(
+        url,
+        path.join(gridDir, `${bigPictureId}${extensionFromUrl(url)}`),
+      );
+    }
+  } catch {
+    // best-effort; Big Picture art is a nice-to-have, not the main library view
   }
 
   return { gameId: game.id, ok: true };
@@ -154,8 +180,11 @@ export async function fetchArtworkForGame(
   options: { force?: boolean } = {},
 ): Promise<ArtworkResult> {
   const { exePath } = resolveLaunch(game);
-  const gridId = computeShortcutGridId(`"${exePath}"`, game.title);
-  if (!options.force && hasExistingGridArt(steamGridDir(steamUserId), gridId)) {
+  const { legacyId } = computeShortcutIds(`"${exePath}"`, game.title);
+  if (
+    !options.force &&
+    hasExistingGridArt(steamGridDir(steamUserId), legacyId)
+  ) {
     return { gameId: game.id, ok: true };
   }
 
@@ -191,17 +220,21 @@ export async function fetchArtworkForGames(
   return results;
 }
 
-/** Deletes every grid/hero/logo/icon file saved for this game's shortcut id — used when removing it from Steam. */
+/** Deletes every grid/hero/logo/icon/Big Picture file saved for this game's shortcut ids — used when removing it from Steam. */
 export function removeArtworkForGame(
   steamUserId: string,
   game: DetectedGame,
 ): void {
   const { exePath } = resolveLaunch(game);
-  const gridId = computeShortcutGridId(`"${exePath}"`, game.title).toString();
+  const { legacyId, bigPictureId } = computeShortcutIds(
+    `"${exePath}"`,
+    game.title,
+  );
+  const prefixes = [legacyId.toString(), bigPictureId.toString()];
   const gridDir = steamGridDir(steamUserId);
   if (!fs.existsSync(gridDir)) return;
   for (const file of fs.readdirSync(gridDir)) {
-    if (!file.startsWith(gridId)) continue;
+    if (!prefixes.some((prefix) => file.startsWith(prefix))) continue;
     try {
       fs.unlinkSync(path.join(gridDir, file));
     } catch {
