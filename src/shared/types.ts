@@ -60,6 +60,18 @@ export interface RemoveGamesResult {
   backupPath: string;
 }
 
+export interface CollectionSyncOutcome {
+  source: GameSource;
+  name: string;
+  added: number;
+  skipped: number;
+}
+
+export interface CollectionSyncResult {
+  collections: CollectionSyncOutcome[];
+  warnings: string[];
+}
+
 export interface SgdbMatch {
   id: number;
   name: string;
@@ -88,6 +100,8 @@ export interface SteamLibrarySyncApi {
   addGames: (gameIds: string[]) => Promise<AddGamesResult>;
   resyncGames: (gameIds: string[]) => Promise<ResyncGamesResult>;
   removeGames: (gameIds: string[]) => Promise<RemoveGamesResult>;
+  syncCollections: () => Promise<CollectionSyncResult>;
+  isSteamRunning: () => Promise<boolean>;
   previewArtwork: (gameId: string) => Promise<ArtworkPreview>;
   searchArtwork: (term: string) => Promise<ArtworkPreview>;
   listGridsForMatch: (gameId: string, sgdbId: number) => Promise<GridOption[]>;

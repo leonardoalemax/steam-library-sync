@@ -112,6 +112,25 @@ export function steamGridDir(steamUserId: string): string {
   );
 }
 
+export function localConfigVdfPath(steamUserId: string): string {
+  return path.join(
+    HOME,
+    '.local/share/Steam/userdata',
+    steamUserId,
+    'config/localconfig.vdf',
+  );
+}
+
+/** Holds collection *definitions* (id/name) — non-Steam game *membership* lives in localconfig.vdf's user-collections key instead. */
+export function cloudStorageNamespacePath(steamUserId: string): string {
+  return path.join(
+    HOME,
+    '.local/share/Steam/userdata',
+    steamUserId,
+    'config/cloudstorage/cloud-storage-namespace-1.json',
+  );
+}
+
 export function hydraWinePrefixDir(
   hydraProfileDir: string,
   appId: string,

@@ -170,6 +170,26 @@ function findExistingShortcutIndex(
   );
 }
 
+/**
+ * Reads the `appid` Steam itself already computed and persisted for an already-added shortcut
+ * (converted to its unsigned 32-bit form). Steam assigns this once, the first time it loads a
+ * shortcut with no appid field, and appears to preserve it afterwards rather than recomputing it —
+ * so it can't be reliably re-derived from exe+name ourselves. Needed for Collections membership,
+ * which references non-Steam games by this same id. Returns null if the shortcut (or its appid)
+ * isn't there yet — e.g. a game just added that Steam hasn't started once since.
+ */
+export async function getShortcutAppId(
+  steamUserId: string,
+  game: DetectedGame,
+): Promise<number | null> {
+  const existing = await readShortcuts(steamUserId);
+  const idx = findExistingShortcutIndex(existing, game);
+  if (idx === -1) return null;
+  const raw = existing[idx].appid;
+  if (typeof raw !== 'number') return null;
+  return raw >>> 0;
+}
+
 export function backupShortcuts(steamUserId: string): string {
   const filePath = shortcutsVdfPath(steamUserId);
   const backupPath = `${filePath}.bak-${Date.now()}`;

@@ -29,6 +29,7 @@ import {
   applyArtwork,
   removeArtworkForGames,
 } from './artwork';
+import { syncLauncherCollections, isSteamRunning } from './steamCollections';
 
 let lastScan: Map<string, DetectedGame> = new Map();
 
@@ -228,6 +229,23 @@ export function registerIpcHandlers(): void {
       );
     },
   );
+
+  ipcMain.handle('isSteamRunning', (): boolean => isSteamRunning());
+
+  ipcMain.handle('syncCollections', async () => {
+    const settings = getSettings();
+    if (!settings.steamUserId) {
+      throw new Error('Nenhuma conta Steam selecionada.');
+    }
+    if (isSteamRunning()) {
+      throw new Error(
+        'Feche a Steam completamente antes de sincronizar as collections (bandeja → Sair).',
+      );
+    }
+    return syncLauncherCollections(settings.steamUserId, [
+      ...lastScan.values(),
+    ]);
+  });
 
   ipcMain.handle('openExternal', async (_event, url: string) => {
     await shell.openExternal(url);
