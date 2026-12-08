@@ -150,24 +150,26 @@ export function markAlreadyInSteam(
   }
 }
 
-/** Finds the index of the shortcut matching `game`, using the same identity rules as markAlreadyInSteam. */
+/**
+ * Finds the index of the shortcut `game` itself owns — exe+launchOptions only, deliberately NOT
+ * falling back to a title match like markAlreadyInSteam does. Two different sources can legitimately
+ * produce the same commercial title (e.g. a RecompLauncher PC port and a Hydra console ROM of the
+ * same game) — matching by title here would silently attribute one game's identity (appid, art,
+ * Collections membership) to the other's unrelated shortcut. markAlreadyInSteam's looser title match
+ * is fine for the scan-UI's "don't suggest re-adding this" badge; every write path needs certainty.
+ */
 function findExistingShortcutIndex(
   existing: SteamShortcut[],
   game: DetectedGame,
 ): number {
   const { exePath, launchOptions } = resolveLaunch(game);
   const key = launchKey(exePath, launchOptions);
-  const byExe = existing.findIndex(
+  return existing.findIndex(
     (s) =>
       launchKey(
         stripQuotes(s.Exe ?? s.exe),
         stripQuotes(s.LaunchOptions ?? s.launchoptions),
       ) === key,
-  );
-  if (byExe !== -1) return byExe;
-  const normTitle = normalizeTitle(game.title);
-  return existing.findIndex(
-    (s) => normalizeTitle(String(s.AppName ?? s.appname ?? '')) === normTitle,
   );
 }
 

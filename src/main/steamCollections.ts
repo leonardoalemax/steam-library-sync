@@ -132,10 +132,9 @@ export function ensureCollection(
  * value via a targeted regex rather than a full VDF round-trip, so the thousands of unrelated
  * settings in this file (controller bindings, cloud sync state, etc.) are left byte-for-byte alone.
  */
-export function addMembersToCollection(
+function updateUserCollectionsStore(
   steamUserId: string,
-  collectionId: string,
-  appIds: number[],
+  mutate: (store: Record<string, CollectionValue>) => void,
 ): string {
   const filePath = localConfigVdfPath(steamUserId);
   const backupPath = backupFile(filePath);
@@ -154,15 +153,7 @@ export function addMembersToCollection(
     ? JSON.parse(unescaped)
     : {};
 
-  const current = store[collectionId] ?? {
-    id: collectionId,
-    name: '',
-    added: [],
-    removed: [],
-  };
-  const added = new Set(current.added);
-  for (const id of appIds) added.add(id);
-  store[collectionId] = { ...current, added: [...added] };
+  mutate(store);
 
   const newJson = JSON.stringify(store);
   const escaped = newJson.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -173,6 +164,41 @@ export function addMembersToCollection(
 
   fs.writeFileSync(filePath, updatedRaw);
   return backupPath;
+}
+
+export function addMembersToCollection(
+  steamUserId: string,
+  collectionId: string,
+  appIds: number[],
+): string {
+  return updateUserCollectionsStore(steamUserId, (store) => {
+    const current = store[collectionId] ?? {
+      id: collectionId,
+      name: '',
+      added: [],
+      removed: [],
+    };
+    const added = new Set(current.added);
+    for (const id of appIds) added.add(id);
+    store[collectionId] = { ...current, added: [...added] };
+  });
+}
+
+/** Removes appids mistakenly attributed to a collection — e.g. a title collision with an unrelated game from a different source. */
+export function removeMembersFromCollection(
+  steamUserId: string,
+  collectionId: string,
+  appIds: number[],
+): string {
+  return updateUserCollectionsStore(steamUserId, (store) => {
+    const current = store[collectionId];
+    if (!current) return;
+    const toRemove = new Set(appIds);
+    store[collectionId] = {
+      ...current,
+      added: current.added.filter((id) => !toRemove.has(id)),
+    };
+  });
 }
 
 export interface CollectionSyncOutcome {
