@@ -55,63 +55,6 @@ export function SettingsPage({ settings, onChange }: Props) {
           onToggle={(checked) => onChange({ startWithSystem: checked })}
         />
       </section>
-
-      <section className="settings-section">
-        <h2>Collections na Steam</h2>
-        <CollectionsRow />
-      </section>
-    </div>
-  );
-}
-
-function CollectionsRow() {
-  const [running, setRunning] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  const sync = async () => {
-    setRunning(true);
-    setMessage(null);
-    try {
-      const steamRunning = await window.api.isSteamRunning();
-      if (steamRunning) {
-        setMessage(
-          'Feche a Steam completamente antes (bandeja → Sair) e tente de novo.',
-        );
-        return;
-      }
-      const { collections, warnings } = await window.api.syncCollections();
-      const summary = collections.length
-        ? collections.map((c) => `${c.name}: ${c.added} jogo(s)`).join(', ')
-        : 'Nenhum jogo já adicionado encontrado pra agrupar.';
-      const warningNote = warnings.length
-        ? ` ${warnings.length} aviso(s) — veja o console.`
-        : '';
-      setMessage(`${summary}.${warningNote} Abra a Steam pra ver.`);
-      if (warnings.length) console.warn(warnings.join('\n'));
-    } catch (err) {
-      setMessage((err as Error).message);
-    } finally {
-      setRunning(false);
-    }
-  };
-
-  return (
-    <div
-      className="toggle-row"
-      style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.5rem' }}
-    >
-      <div>
-        <div className="label">Criar/atualizar collections por launcher</div>
-        <div className="hint">
-          Cria uma collection na Steam pra cada fonte (RecompLauncher, Hydra PC,
-          Retro, Nexus) e coloca nela os jogos já adicionados. A Steam precisa
-          estar fechada.
-        </div>
-      </div>
-      <button className="secondary" onClick={sync} disabled={running}>
-        {running ? 'Sincronizando…' : 'Sincronizar collections'}
-      </button>
-      {message && <div className="hint">{message}</div>}
     </div>
   );
 }

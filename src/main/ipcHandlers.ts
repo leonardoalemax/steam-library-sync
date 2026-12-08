@@ -20,6 +20,7 @@ import {
   updateGamesInSteam,
   removeGamesFromSteam,
   listSteamUserIds,
+  getShortcutAppId,
 } from './steamShortcuts';
 import {
   fetchArtworkForGames,
@@ -29,7 +30,33 @@ import {
   applyArtwork,
   removeArtworkForGames,
 } from './artwork';
-import { syncLauncherCollections, isSteamRunning } from './steamCollections';
+import { syncLauncherCollections } from './steamCollections';
+import { closeSteam, relaunchSteam, bounceSteam } from './steamProcess';
+
+/**
+ * Brand new shortcuts never have an appid yet (closeSteam() above kept Steam from ever seeing
+ * them), so a bounce is always needed for those. Already-added shortcuts usually already have a
+ * stable appid from a previous bounce — skip the ~15s round-trip when every one of them does.
+ *
+ * Steam's assignment is empirically flaky even across a clean bounce (it re-sanitizes shortcuts
+ * with no appid to a *different random value* roughly every 20-30s while running, and only some
+ * of those in-memory values ever make it back to shortcuts.vdf on shutdown) — so retry the bounce
+ * a couple of times before giving up on the stragglers; callers (artwork/collections) already
+ * handle "still not ready" gracefully for whatever's left.
+ */
+async function ensureAppIdsAssigned(
+  steamUserId: string,
+  games: DetectedGame[],
+  attempts = 2,
+): Promise<void> {
+  for (let i = 0; i < attempts; i += 1) {
+    const ids = await Promise.all(
+      games.map((game) => getShortcutAppId(steamUserId, game)),
+    );
+    if (ids.every((id) => id !== null)) return;
+    await bounceSteam();
+  }
+}
 
 let lastScan: Map<string, DetectedGame> = new Map();
 
@@ -114,20 +141,38 @@ export function registerIpcHandlers(): void {
     const games = gameIds
       .map((id) => lastScan.get(id))
       .filter((g): g is DetectedGame => Boolean(g));
-    const { added, backupPath } = await addGamesToSteam(
-      settings.steamUserId,
-      games,
-    );
 
-    let artwork: ArtworkResult[] = [];
-    if (settings.steamGridDbApiKey) {
-      artwork = await fetchArtworkForGames(
+    // shortcuts.vdf is live client state: Steam flushes its own in-memory copy back to disk on
+    // its own schedule, so writing while it's running loses whatever we just wrote. Must close
+    // first, do every write (shortcuts + artwork + collections), then hand Steam back to the user.
+    await closeSteam();
+    try {
+      const { added, backupPath } = await addGamesToSteam(
         settings.steamUserId,
         games,
-        settings.steamGridDbApiKey,
       );
+      for (const game of games) game.alreadyInSteam = true;
+
+      await ensureAppIdsAssigned(settings.steamUserId, games);
+
+      let artwork: ArtworkResult[] = [];
+      if (settings.steamGridDbApiKey) {
+        artwork = await fetchArtworkForGames(
+          settings.steamUserId,
+          games,
+          settings.steamGridDbApiKey,
+        );
+      }
+
+      const { collections } = await syncLauncherCollections(
+        settings.steamUserId,
+        [...lastScan.values()],
+      );
+
+      return { added, backupPath, artwork, collections };
+    } finally {
+      relaunchSteam();
     }
-    return { added, backupPath, artwork };
   });
 
   ipcMain.handle('resyncGames', async (_event, gameIds: string[]) => {
@@ -138,23 +183,37 @@ export function registerIpcHandlers(): void {
     const games = gameIds
       .map((id) => lastScan.get(id))
       .filter((g): g is DetectedGame => Boolean(g));
-    const { updated, backupPath } = await updateGamesInSteam(
-      settings.steamUserId,
-      games,
-    );
 
-    let artwork: ArtworkResult[] = [];
-    if (settings.steamGridDbApiKey) {
-      artwork = await fetchArtworkForGames(
+    await closeSteam();
+    try {
+      const { updated, backupPath } = await updateGamesInSteam(
         settings.steamUserId,
         games,
-        settings.steamGridDbApiKey,
-        {
-          force: true,
-        },
       );
+
+      await ensureAppIdsAssigned(settings.steamUserId, games);
+
+      let artwork: ArtworkResult[] = [];
+      if (settings.steamGridDbApiKey) {
+        artwork = await fetchArtworkForGames(
+          settings.steamUserId,
+          games,
+          settings.steamGridDbApiKey,
+          {
+            force: true,
+          },
+        );
+      }
+
+      const { collections } = await syncLauncherCollections(
+        settings.steamUserId,
+        [...lastScan.values()],
+      );
+
+      return { updated, backupPath, artwork, collections };
+    } finally {
+      relaunchSteam();
     }
-    return { updated, backupPath, artwork };
   });
 
   ipcMain.handle('removeGames', async (_event, gameIds: string[]) => {
@@ -165,8 +224,14 @@ export function registerIpcHandlers(): void {
     const games = gameIds
       .map((id) => lastScan.get(id))
       .filter((g): g is DetectedGame => Boolean(g));
-    await removeArtworkForGames(settings.steamUserId, games);
-    return removeGamesFromSteam(settings.steamUserId, games);
+
+    await closeSteam();
+    try {
+      await removeArtworkForGames(settings.steamUserId, games);
+      return await removeGamesFromSteam(settings.steamUserId, games);
+    } finally {
+      relaunchSteam();
+    }
   });
 
   ipcMain.handle(
@@ -229,23 +294,6 @@ export function registerIpcHandlers(): void {
       );
     },
   );
-
-  ipcMain.handle('isSteamRunning', (): boolean => isSteamRunning());
-
-  ipcMain.handle('syncCollections', async () => {
-    const settings = getSettings();
-    if (!settings.steamUserId) {
-      throw new Error('Nenhuma conta Steam selecionada.');
-    }
-    if (isSteamRunning()) {
-      throw new Error(
-        'Feche a Steam completamente antes de sincronizar as collections (bandeja → Sair).',
-      );
-    }
-    return syncLauncherCollections(settings.steamUserId, [
-      ...lastScan.values(),
-    ]);
-  });
 
   ipcMain.handle('openExternal', async (_event, url: string) => {
     await shell.openExternal(url);

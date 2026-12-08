@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { cloudStorageNamespacePath, localConfigVdfPath } from './paths';
 import { getShortcutAppId } from './steamShortcuts';
@@ -12,15 +11,6 @@ export const COLLECTION_NAME_BY_SOURCE: Record<GameSource, string> = {
   'hydra-console': 'Retro',
   nexus: 'Nexus Launcher',
 };
-
-export function isSteamRunning(): boolean {
-  try {
-    execSync('pgrep -f steamwebhelper', { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 interface CloudStorageEntryValue {
   key: string;

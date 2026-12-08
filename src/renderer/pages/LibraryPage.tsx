@@ -111,15 +111,21 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
   const addSelected = async () => {
     const ids = selectedNew.map((g) => g.id);
     setAdding(true);
-    setStatusMessage(null);
+    setStatusMessage(
+      'Fechando a Steam, adicionando e configurando capas/collections… isso reabre a Steam uma vez no meio do processo, pode levar ~20s.',
+    );
     try {
-      const { added, backupPath, artwork } = await window.api.addGames(ids);
+      const { added, backupPath, artwork, collections } =
+        await window.api.addGames(ids);
       const artworkOk = artwork.filter((a) => a.ok).length;
       const artworkNote = settings.steamGridDbApiKey
-        ? ` Capas: ${artworkOk}/${artwork.length} agora (a Steam só atribui um ID ao atalho depois de abrir — use "Ressincronizar" depois de abrir e fechar a Steam uma vez pra pegar o resto).`
+        ? ` Capas: ${artworkOk}/${artwork.length}.`
+        : '';
+      const collectionsNote = collections.length
+        ? ` Collections: ${collections.map((c) => `${c.name} (${c.added})`).join(', ')}.`
         : '';
       setStatusMessage(
-        `${added} jogo(s) adicionado(s) à Steam. Backup do shortcuts.vdf salvo em ${backupPath}.${artworkNote} Reinicie a Steam para ver as mudanças.`,
+        `${added} jogo(s) adicionado(s) à Steam. Backup salvo em ${backupPath}.${artworkNote}${collectionsNote} A Steam foi reaberta.`,
       );
       await runScan();
     } catch (err) {
@@ -132,16 +138,21 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
   const resyncSelected = async () => {
     const ids = selectedExisting.map((g) => g.id);
     setResyncing(true);
-    setStatusMessage(null);
+    setStatusMessage(
+      'Fechando a Steam e ressincronizando (atalhos, capas e collections)…',
+    );
     try {
-      const { updated, backupPath, artwork } =
+      const { updated, backupPath, artwork, collections } =
         await window.api.resyncGames(ids);
       const artworkOk = artwork.filter((a) => a.ok).length;
       const artworkNote = settings.steamGridDbApiKey
         ? ` Capas reaplicadas em ${artworkOk}/${artwork.length} jogo(s).`
         : '';
+      const collectionsNote = collections.length
+        ? ` Collections: ${collections.map((c) => `${c.name} (${c.added})`).join(', ')}.`
+        : '';
       setStatusMessage(
-        `${updated} jogo(s) ressincronizado(s). Backup salvo em ${backupPath}.${artworkNote} Reinicie a Steam para ver as mudanças.`,
+        `${updated} jogo(s) ressincronizado(s). Backup salvo em ${backupPath}.${artworkNote}${collectionsNote} A Steam foi reaberta.`,
       );
       setPreviews(new Map());
       await runScan();
@@ -162,11 +173,11 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
     }
     const ids = selectedExisting.map((g) => g.id);
     setRemoving(true);
-    setStatusMessage(null);
+    setStatusMessage('Fechando a Steam e removendo…');
     try {
       const { removed, backupPath } = await window.api.removeGames(ids);
       setStatusMessage(
-        `${removed} jogo(s) removido(s) da Steam. Backup salvo em ${backupPath}. Reinicie a Steam para ver as mudanças.`,
+        `${removed} jogo(s) removido(s) da Steam. Backup salvo em ${backupPath}. A Steam foi reaberta.`,
       );
       await runScan();
     } catch (err) {
