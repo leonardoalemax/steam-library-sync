@@ -41,6 +41,8 @@ export interface ArtworkResult {
   gameId: string;
   ok: boolean;
   message?: string;
+  /** True if `ok` is false specifically because the choice was saved to apply automatically later (appid not assigned yet), not a real failure. */
+  pending?: boolean;
   /** Local path of the downloaded icon file, if any — used to also set the shortcut's own "icon" field (the small icon Steam shows in its games list), separate from the grid/hero/logo files. */
   iconPath?: string;
 }

@@ -12,12 +12,20 @@ import { searchGames, listAssets, downloadToFile } from './steamGridDb';
 import { steamGridDir } from './paths';
 import { getCached, setCached } from './artworkCache';
 import { createLimiter } from './asyncQueue';
+import {
+  getPendingArtwork,
+  setPendingArtwork,
+  clearPendingArtwork,
+} from './pendingArtwork';
 
 const PORTRAIT_DIMENSIONS = '600x900';
 const LANDSCAPE_DIMENSIONS = '460x215,920x430';
 
 const NOT_READY_MESSAGE =
   'A Steam ainda não atribuiu um ID definitivo a este atalho. Abra e feche a Steam uma vez (idealmente jogando o jogo uma vez) e tente de novo.';
+
+const PENDING_MESSAGE =
+  'A Steam ainda não atribuiu um ID definitivo a este atalho. Sua escolha foi salva e será aplicada automaticamente da próxima vez que você adicionar ou ressincronizar esse jogo.';
 
 interface OtherAssetSpec {
   kind: 'heroes' | 'logos' | 'icons';
@@ -114,7 +122,8 @@ export async function listGridsForMatch(
  * Downloads a specific chosen grid image plus (best-effort) hero/logo/icon for the matched sgdb
  * game, and a landscape grid for Big Picture mode. Uses the appid Steam itself has already
  * assigned (see shortcutId.ts for why we can't reliably compute this ourselves) — if Steam hasn't
- * assigned one yet, bail out with a clear message instead of guessing.
+ * assigned one yet, the filenames this would need to use aren't known, so the choice is saved as
+ * pending instead of being silently lost; fetchArtworkForGame re-applies it once an appid exists.
  */
 export async function applyArtwork(
   steamUserId: string,
@@ -125,7 +134,13 @@ export async function applyArtwork(
 ): Promise<ArtworkResult> {
   const appId = await getShortcutAppId(steamUserId, game);
   if (appId === null) {
-    return { gameId: game.id, ok: false, message: NOT_READY_MESSAGE };
+    setPendingArtwork(game.id, { sgdbId, gridUrl });
+    return {
+      gameId: game.id,
+      ok: false,
+      pending: true,
+      message: PENDING_MESSAGE,
+    };
   }
   const { legacyId, bigPictureId } = shortcutIdsFromAppId(appId);
   const gridDir = steamGridDir(steamUserId);
@@ -201,6 +216,22 @@ export async function fetchArtworkForGame(
     // Expected right after a fresh add — Steam hasn't opened once to assign an id yet. Not an error.
     return { gameId: game.id, ok: false, message: NOT_READY_MESSAGE };
   }
+
+  // A cover picked via the modal before Steam had assigned an appid takes priority over whatever
+  // the auto-search would pick now that one exists — apply and forget it rather than re-searching.
+  const pending = getPendingArtwork(game.id);
+  if (pending) {
+    const result = await applyArtwork(
+      steamUserId,
+      game,
+      pending.sgdbId,
+      pending.gridUrl,
+      apiKey,
+    );
+    if (result.ok) clearPendingArtwork(game.id);
+    return result;
+  }
+
   const { legacyId } = shortcutIdsFromAppId(appId);
   const gridDir = steamGridDir(steamUserId);
   if (!options.force && hasExistingGridArt(gridDir, legacyId)) {
@@ -248,6 +279,7 @@ export async function removeArtworkForGame(
   steamUserId: string,
   game: DetectedGame,
 ): Promise<void> {
+  clearPendingArtwork(game.id);
   const appId = await getShortcutAppId(steamUserId, game);
   if (appId === null) return;
   const { legacyId, bigPictureId } = shortcutIdsFromAppId(appId);

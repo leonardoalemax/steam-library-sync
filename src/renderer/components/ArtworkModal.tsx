@@ -30,6 +30,7 @@ export function ArtworkModal({
   const [grids, setGrids] = useState<GridOption[]>(initialPreview?.grids ?? []);
   const [applyingUrl, setApplyingUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialPreview) return;
@@ -40,6 +41,7 @@ export function ArtworkModal({
   async function runSearch(searchTerm: string) {
     setLoading(true);
     setError(null);
+    setInfo(null);
     try {
       const result = await window.api.searchArtwork(searchTerm);
       setMatches(result.matches);
@@ -72,17 +74,24 @@ export function ArtworkModal({
     if (selectedMatchId === null) return;
     setApplyingUrl(grid.url);
     setError(null);
+    setInfo(null);
     try {
       const result = await window.api.applyArtwork(
         game.id,
         selectedMatchId,
         grid.url,
       );
-      if (!result.ok) {
+      if (!result.ok && !result.pending) {
         setError(result.message ?? 'Falha ao aplicar a imagem.');
         return;
       }
       onApplied(game.id, grid);
+      if (result.pending) {
+        // Nothing landed on disk yet (no appid to name the files after) — keep the modal open so
+        // the user sees their choice was saved, instead of closing as if it applied right away.
+        setInfo(result.message ?? 'Escolha salva para aplicar depois.');
+        return;
+      }
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -134,6 +143,7 @@ export function ArtworkModal({
         )}
 
         {error && <div className="warnings">{error}</div>}
+        {info && <div className="info-banner">{info}</div>}
 
         {loading ? (
           <p className="empty-state">Buscando…</p>
