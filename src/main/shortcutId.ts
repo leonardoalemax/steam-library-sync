@@ -27,26 +27,28 @@ export function shortcutIdsFromAppId(appId: number): ShortcutIds {
 }
 
 /**
- * Historical note — DO NOT use this to pick a filename for artwork or Collections membership.
+ * The widely-documented formula Steam itself uses: `crc32(exe + appName) | 0x80000000`, where
+ * `exe` is the literal (quoted) string stored in the shortcut's "exe" field. The top bit marks it
+ * as a shortcut id so it can never collide with a real Steam catalog appid.
  *
- * The widely-documented formula is `crc32(exe + appName) | 0x80000000`, and it matches Steam's
- * own appid *for shortcuts whose appid has already stabilized*. But Steam's own log
- * (~/.local/share/Steam/logs/console_log.txt) shows entries like:
- *
- *   sanitize shortcut app id "<path>.sh": replacing 0 with 2762303375, reason: k_unAppIdInvalid
- *
- * repeating with a *different* replacement value on every single launch for some shortcuts (observed
- * on three Hydra-sourced games whose titles contain an en dash "–"), while other shortcuts stabilize
- * after one or two launches and keep the same appid forever after. The stored `appid` field is 0
- * (invalid) until Steam decides to persist a sanitized value back to shortcuts.vdf — which doesn't
- * happen on a predictable schedule — so recomputing our own crc32 and assuming it matches Steam's
- * current in-memory value is unreliable: art gets saved under an id that may already be stale by
- * the next time Steam starts. getShortcutAppId() reading the real, currently-persisted field is the
- * only way to avoid orphaning the art we just downloaded.
+ * History: we used to leave the appid field unset on new shortcuts and try to read back
+ * whatever Steam assigned on its own. That doesn't work — Steam's own log
+ * (~/.local/share/Steam/logs/console_log.txt) shows it re-sanitizing any shortcut with appid 0
+ * to a *different random value* roughly every 20-30s while running (reason: k_unAppIdInvalid),
+ * and only persists whichever value it happens to be holding at shutdown. The fix (same approach
+ * Steam ROM Manager and other third-party tools use) is to never leave it at 0 in the first
+ * place: compute and write this id ourselves at creation time. Steam's sanitize pass only
+ * triggers on appid == 0, so a shortcut that already has a nonzero id here is left alone.
  */
 export function computeShortcutIds(exe: string, appName: string): ShortcutIds {
   const crc = zlib.crc32(Buffer.from(exe + appName, 'utf8'));
   const legacyId = BigInt(crc) | 0x80000000n;
   const bigPictureId = (legacyId << 32n) | 0x02000000n;
   return { legacyId, bigPictureId };
+}
+
+/** Signed 32-bit form for the shortcut's "appid" field (steam-shortcut-editor stores it signed). */
+export function computeAppId(exe: string, appName: string): number {
+  const { legacyId } = computeShortcutIds(exe, appName);
+  return Number(BigInt.asIntN(32, legacyId));
 }

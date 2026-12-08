@@ -7,6 +7,7 @@ import {
 } from 'steam-shortcut-editor';
 import type { DetectedGame } from '../shared/types';
 import { shortcutsVdfPath, findSteamUserDataDirs } from './paths';
+import { computeAppId } from './shortcutId';
 
 export interface SteamShortcut {
   AppName?: string;
@@ -215,10 +216,11 @@ export async function addGamesToSteam(
     // and can't be used directly here, only Nexus's (a local extracted .png) qualifies.
     const icon =
       game.coverUrl && path.isAbsolute(game.coverUrl) ? game.coverUrl : '';
+    const quotedExe = `"${exePath}"`;
 
     existing.push({
       AppName: game.title,
-      exe: `"${exePath}"`,
+      exe: quotedExe,
       StartDir: `"${startDir}"`,
       LaunchOptions: launchOptions,
       icon,
@@ -226,6 +228,9 @@ export async function addGamesToSteam(
       AllowDesktopConfig: true,
       OpenVR: false,
       tags: [],
+      // Set our own id up front (Steam's own formula) instead of leaving it 0 — Steam only
+      // invents/re-invents a random one for shortcuts it finds already at 0. See shortcutId.ts.
+      appid: computeAppId(quotedExe, game.title),
     });
     added += 1;
   }
@@ -252,13 +257,22 @@ export async function updateGamesInSteam(
       game.coverUrl && path.isAbsolute(game.coverUrl)
         ? game.coverUrl
         : existing[idx].icon;
+    const quotedExe = `"${exePath}"`;
+    // Never recompute an id that's already set (0 is the only case Steam itself ever replaces) —
+    // doing so on a title/exe change would silently orphan already-downloaded art and Collections
+    // membership. Only self-heals shortcuts added before this field existed at all.
+    const appid =
+      typeof existing[idx].appid === 'number' && existing[idx].appid !== 0
+        ? existing[idx].appid
+        : computeAppId(quotedExe, game.title);
     existing[idx] = {
       ...existing[idx],
       AppName: game.title,
-      exe: `"${exePath}"`,
+      exe: quotedExe,
       StartDir: `"${startDir}"`,
       LaunchOptions: launchOptions,
       icon,
+      appid,
     };
     updated += 1;
   }

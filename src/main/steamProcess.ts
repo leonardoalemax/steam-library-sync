@@ -46,16 +46,3 @@ export function relaunchSteam(): void {
     // best-effort; user can also just open Steam themselves
   }
 }
-
-/**
- * Steam only assigns a permanent appid to a shortcut after booting with it present at least once,
- * and only persists that assignment back to shortcuts.vdf when it next shuts down — not while
- * running. So getting a usable appid for a brand new shortcut (needed for artwork + Collections)
- * means briefly reopening Steam and closing it again, instead of making the user do that dance
- * manually before hitting "Ressincronizar".
- */
-export async function bounceSteam(waitMs = 15000): Promise<void> {
-  relaunchSteam();
-  await new Promise((resolve) => setTimeout(resolve, waitMs));
-  await closeSteam();
-}

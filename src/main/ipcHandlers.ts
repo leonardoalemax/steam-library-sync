@@ -20,7 +20,6 @@ import {
   updateGamesInSteam,
   removeGamesFromSteam,
   listSteamUserIds,
-  getShortcutAppId,
 } from './steamShortcuts';
 import {
   fetchArtworkForGames,
@@ -31,32 +30,7 @@ import {
   removeArtworkForGames,
 } from './artwork';
 import { syncLauncherCollections } from './steamCollections';
-import { closeSteam, relaunchSteam, bounceSteam } from './steamProcess';
-
-/**
- * Brand new shortcuts never have an appid yet (closeSteam() above kept Steam from ever seeing
- * them), so a bounce is always needed for those. Already-added shortcuts usually already have a
- * stable appid from a previous bounce — skip the ~15s round-trip when every one of them does.
- *
- * Steam's assignment is empirically flaky even across a clean bounce (it re-sanitizes shortcuts
- * with no appid to a *different random value* roughly every 20-30s while running, and only some
- * of those in-memory values ever make it back to shortcuts.vdf on shutdown) — so retry the bounce
- * a couple of times before giving up on the stragglers; callers (artwork/collections) already
- * handle "still not ready" gracefully for whatever's left.
- */
-async function ensureAppIdsAssigned(
-  steamUserId: string,
-  games: DetectedGame[],
-  attempts = 2,
-): Promise<void> {
-  for (let i = 0; i < attempts; i += 1) {
-    const ids = await Promise.all(
-      games.map((game) => getShortcutAppId(steamUserId, game)),
-    );
-    if (ids.every((id) => id !== null)) return;
-    await bounceSteam();
-  }
-}
+import { closeSteam, relaunchSteam } from './steamProcess';
 
 let lastScan: Map<string, DetectedGame> = new Map();
 
@@ -153,8 +127,6 @@ export function registerIpcHandlers(): void {
       );
       for (const game of games) game.alreadyInSteam = true;
 
-      await ensureAppIdsAssigned(settings.steamUserId, games);
-
       let artwork: ArtworkResult[] = [];
       if (settings.steamGridDbApiKey) {
         artwork = await fetchArtworkForGames(
@@ -190,8 +162,6 @@ export function registerIpcHandlers(): void {
         settings.steamUserId,
         games,
       );
-
-      await ensureAppIdsAssigned(settings.steamUserId, games);
 
       let artwork: ArtworkResult[] = [];
       if (settings.steamGridDbApiKey) {

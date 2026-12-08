@@ -112,7 +112,7 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
     const ids = selectedNew.map((g) => g.id);
     setAdding(true);
     setStatusMessage(
-      'Fechando a Steam, adicionando e configurando capas/collections… isso reabre a Steam uma vez no meio do processo, pode levar ~20s.',
+      'Fechando a Steam, adicionando e configurando capas/collections…',
     );
     try {
       const { added, backupPath, artwork, collections } =
