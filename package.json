@@ -3,7 +3,7 @@
   "productName": "steam-library-sync",
   "version": "1.0.0",
   "private": true,
-  "description": "My Electron application description",
+  "description": "Syncs RecompLauncher, Hydra Launcher, and Nexus Launcher games into the Steam library as non-Steam shortcuts with artwork and Collections.",
   "keywords": [],
   "license": "MIT",
   "author": {
