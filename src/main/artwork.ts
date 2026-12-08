@@ -6,8 +6,8 @@ import type {
   DetectedGame,
   GridOption,
 } from '../shared/types';
-import { resolveLaunch } from './steamShortcuts';
-import { computeShortcutIds } from './shortcutId';
+import { getShortcutAppId } from './steamShortcuts';
+import { shortcutIdsFromAppId } from './shortcutId';
 import { searchGames, listAssets, downloadToFile } from './steamGridDb';
 import { steamGridDir } from './paths';
 import { getCached, setCached } from './artworkCache';
@@ -15,6 +15,9 @@ import { createLimiter } from './asyncQueue';
 
 const PORTRAIT_DIMENSIONS = '600x900';
 const LANDSCAPE_DIMENSIONS = '460x215,920x430';
+
+const NOT_READY_MESSAGE =
+  'A Steam ainda não atribuiu um ID definitivo a este atalho. Abra e feche a Steam uma vez (idealmente jogando o jogo uma vez) e tente de novo.';
 
 interface OtherAssetSpec {
   kind: 'heroes' | 'logos' | 'icons';
@@ -99,8 +102,9 @@ export async function listGridsForMatch(
 
 /**
  * Downloads a specific chosen grid image plus (best-effort) hero/logo/icon for the matched sgdb
- * game, and a landscape grid for Big Picture mode. The library-view files (p/_hero/_logo/_icon)
- * and the plain Big Picture file are NOT interchangeable — they use different ids (see shortcutId.ts).
+ * game, and a landscape grid for Big Picture mode. Uses the appid Steam itself has already
+ * assigned (see shortcutId.ts for why we can't reliably compute this ourselves) — if Steam hasn't
+ * assigned one yet, bail out with a clear message instead of guessing.
  */
 export async function applyArtwork(
   steamUserId: string,
@@ -109,11 +113,11 @@ export async function applyArtwork(
   gridUrl: string,
   apiKey: string,
 ): Promise<ArtworkResult> {
-  const { exePath } = resolveLaunch(game);
-  const { legacyId, bigPictureId } = computeShortcutIds(
-    `"${exePath}"`,
-    game.title,
-  );
+  const appId = await getShortcutAppId(steamUserId, game);
+  if (appId === null) {
+    return { gameId: game.id, ok: false, message: NOT_READY_MESSAGE };
+  }
+  const { legacyId, bigPictureId } = shortcutIdsFromAppId(appId);
   const gridDir = steamGridDir(steamUserId);
   fs.mkdirSync(gridDir, { recursive: true });
 
@@ -170,8 +174,8 @@ export async function applyArtwork(
  * already done when its thumbnail was previewed in the list. If the user already picked a specific
  * image via the art modal before adding, that file is already sitting in the grid folder — skip
  * re-fetching so "Adicionar selecionados" doesn't clobber their choice with the default top result.
- * Pass `force: true` (resync) to re-apply anyway — e.g. after a title change, since the grid id is
- * derived from exe+title and a renamed shortcut needs art saved under its new id.
+ * Pass `force: true` (resync) to re-apply anyway — e.g. after a title change or once Steam has
+ * finally assigned a stable appid.
  */
 export async function fetchArtworkForGame(
   steamUserId: string,
@@ -179,8 +183,12 @@ export async function fetchArtworkForGame(
   apiKey: string,
   options: { force?: boolean } = {},
 ): Promise<ArtworkResult> {
-  const { exePath } = resolveLaunch(game);
-  const { legacyId } = computeShortcutIds(`"${exePath}"`, game.title);
+  const appId = await getShortcutAppId(steamUserId, game);
+  if (appId === null) {
+    // Expected right after a fresh add — Steam hasn't opened once to assign an id yet. Not an error.
+    return { gameId: game.id, ok: false, message: NOT_READY_MESSAGE };
+  }
+  const { legacyId } = shortcutIdsFromAppId(appId);
   if (
     !options.force &&
     hasExistingGridArt(steamGridDir(steamUserId), legacyId)
@@ -221,15 +229,13 @@ export async function fetchArtworkForGames(
 }
 
 /** Deletes every grid/hero/logo/icon/Big Picture file saved for this game's shortcut ids — used when removing it from Steam. */
-export function removeArtworkForGame(
+export async function removeArtworkForGame(
   steamUserId: string,
   game: DetectedGame,
-): void {
-  const { exePath } = resolveLaunch(game);
-  const { legacyId, bigPictureId } = computeShortcutIds(
-    `"${exePath}"`,
-    game.title,
-  );
+): Promise<void> {
+  const appId = await getShortcutAppId(steamUserId, game);
+  if (appId === null) return;
+  const { legacyId, bigPictureId } = shortcutIdsFromAppId(appId);
   const prefixes = [legacyId.toString(), bigPictureId.toString()];
   const gridDir = steamGridDir(steamUserId);
   if (!fs.existsSync(gridDir)) return;
@@ -243,9 +249,9 @@ export function removeArtworkForGame(
   }
 }
 
-export function removeArtworkForGames(
+export async function removeArtworkForGames(
   steamUserId: string,
   games: DetectedGame[],
-): void {
-  for (const game of games) removeArtworkForGame(steamUserId, game);
+): Promise<void> {
+  for (const game of games) await removeArtworkForGame(steamUserId, game);
 }

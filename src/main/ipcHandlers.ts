@@ -165,7 +165,7 @@ export function registerIpcHandlers(): void {
     const games = gameIds
       .map((id) => lastScan.get(id))
       .filter((g): g is DetectedGame => Boolean(g));
-    removeArtworkForGames(settings.steamUserId, games);
+    await removeArtworkForGames(settings.steamUserId, games);
     return removeGamesFromSteam(settings.steamUserId, games);
   });
 

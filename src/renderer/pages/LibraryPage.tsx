@@ -116,7 +116,7 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
       const { added, backupPath, artwork } = await window.api.addGames(ids);
       const artworkOk = artwork.filter((a) => a.ok).length;
       const artworkNote = settings.steamGridDbApiKey
-        ? ` Capas baixadas para ${artworkOk}/${artwork.length} jogo(s).`
+        ? ` Capas: ${artworkOk}/${artwork.length} agora (a Steam só atribui um ID ao atalho depois de abrir — use "Ressincronizar" depois de abrir e fechar a Steam uma vez pra pegar o resto).`
         : '';
       setStatusMessage(
         `${added} jogo(s) adicionado(s) à Steam. Backup do shortcuts.vdf salvo em ${backupPath}.${artworkNote} Reinicie a Steam para ver as mudanças.`,
