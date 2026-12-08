@@ -104,6 +104,22 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
     });
   };
 
+  const selectAllVisible = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const game of visibleGames) next.add(game.id);
+      return next;
+    });
+  };
+
+  const deselectAllVisible = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const game of visibleGames) next.delete(game.id);
+      return next;
+    });
+  };
+
   const selectedGamesInView = visibleGames.filter((g) => selected.has(g.id));
   const selectedNew = selectedGamesInView.filter((g) => !g.alreadyInSteam);
   const selectedExisting = selectedGamesInView.filter((g) => g.alreadyInSteam);
@@ -215,6 +231,20 @@ export function LibraryPage({ settings, syncSignal, sourceFilter }: Props) {
         <div className="toolbar">
           <button className="primary" onClick={runScan} disabled={scanning}>
             {scanning ? 'Procurando…' : 'Procurar jogos'}
+          </button>
+          <button
+            className="secondary"
+            onClick={selectAllVisible}
+            disabled={visibleGames.length === 0}
+          >
+            Selecionar todos
+          </button>
+          <button
+            className="secondary"
+            onClick={deselectAllVisible}
+            disabled={selectedGamesInView.length === 0}
+          >
+            Desselecionar todos
           </button>
           <button
             className="secondary"
