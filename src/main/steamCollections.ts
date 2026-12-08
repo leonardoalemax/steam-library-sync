@@ -3,14 +3,31 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { cloudStorageNamespacePath, localConfigVdfPath } from './paths';
 import { getShortcutAppId } from './steamShortcuts';
+import { shortPlatformName } from '../shared/platformNames';
 import type { DetectedGame, GameSource } from '../shared/types';
 
 export const COLLECTION_NAME_BY_SOURCE: Record<GameSource, string> = {
   recomp: 'RecompLauncher',
   'hydra-pc': 'Hydra Launcher — PC',
-  'hydra-console': 'Retro',
+  'hydra-console': 'Retro', // fallback only — console games normally get their own per-platform collection below
   nexus: 'Nexus Launcher',
 };
+
+/**
+ * Hydra's "Retro" (console/emulated) games get one collection per platform instead of a single
+ * lumped "Retro" collection, e.g. "Hydra Launcher - PSP", "Hydra Launcher - PS2" — much easier to
+ * browse than one bucket mixing every emulated system together.
+ */
+function collectionGroupFor(game: DetectedGame): { key: string; name: string } {
+  if (game.source === 'hydra-console' && game.platform) {
+    const platform = shortPlatformName(game.platform);
+    return {
+      key: `hydra-console:${platform}`,
+      name: `Hydra Launcher - ${platform}`,
+    };
+  }
+  return { key: game.source, name: COLLECTION_NAME_BY_SOURCE[game.source] };
+}
 
 interface CloudStorageEntryValue {
   key: string;
@@ -170,28 +187,31 @@ export interface CollectionSyncResult {
   warnings: string[];
 }
 
-/** Creates/reuses one collection per source and adds every already-added game from it as a member. */
+/** Creates/reuses one collection per source (console games: per source+platform) and adds every already-added game from it as a member. */
 export async function syncLauncherCollections(
   steamUserId: string,
   games: DetectedGame[],
 ): Promise<CollectionSyncResult> {
-  const bySource = new Map<GameSource, DetectedGame[]>();
+  const groups = new Map<
+    string,
+    { source: GameSource; name: string; games: DetectedGame[] }
+  >();
   for (const game of games) {
     if (!game.alreadyInSteam) continue; // only games Steam already knows about can join a collection
-    const list = bySource.get(game.source) ?? [];
-    list.push(game);
-    bySource.set(game.source, list);
+    const { key, name } = collectionGroupFor(game);
+    const group = groups.get(key) ?? { source: game.source, name, games: [] };
+    group.games.push(game);
+    groups.set(key, group);
   }
 
   const collections: CollectionSyncOutcome[] = [];
   const warnings: string[] = [];
 
-  for (const [source, sourceGames] of bySource) {
-    const name = COLLECTION_NAME_BY_SOURCE[source];
+  for (const { source, name, games: groupGames } of groups.values()) {
     const { id } = ensureCollection(steamUserId, name);
 
     const appIds: number[] = [];
-    for (const game of sourceGames) {
+    for (const game of groupGames) {
       const appId = await getShortcutAppId(steamUserId, game);
       if (appId === null) {
         warnings.push(
@@ -207,7 +227,7 @@ export async function syncLauncherCollections(
       source,
       name,
       added: appIds.length,
-      skipped: sourceGames.length - appIds.length,
+      skipped: groupGames.length - appIds.length,
     });
   }
 
