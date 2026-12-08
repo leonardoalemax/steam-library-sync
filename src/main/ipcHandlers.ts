@@ -20,6 +20,7 @@ import {
   updateGamesInSteam,
   removeGamesFromSteam,
   listSteamUserIds,
+  setShortcutIcons,
 } from './steamShortcuts';
 import {
   fetchArtworkForGames,
@@ -33,6 +34,22 @@ import { syncLauncherCollections } from './steamCollections';
 import { closeSteam, relaunchSteam } from './steamProcess';
 
 let lastScan: Map<string, DetectedGame> = new Map();
+
+/** Wires each artwork result's downloaded icon file back into the shortcut's own "icon" field. */
+async function applyIconPaths(
+  steamUserId: string,
+  games: DetectedGame[],
+  artwork: ArtworkResult[],
+): Promise<void> {
+  const byId = new Map(games.map((g) => [g.id, g]));
+  const updates = artwork
+    .filter((a): a is ArtworkResult & { iconPath: string } =>
+      Boolean(a.ok && a.iconPath),
+    )
+    .map((a) => ({ game: byId.get(a.gameId)!, iconPath: a.iconPath }))
+    .filter((u) => u.game);
+  await setShortcutIcons(steamUserId, updates);
+}
 
 async function runScan(): Promise<ScanResult> {
   const settings = getSettings();
@@ -134,6 +151,7 @@ export function registerIpcHandlers(): void {
           games,
           settings.steamGridDbApiKey,
         );
+        await applyIconPaths(settings.steamUserId, games, artwork);
       }
 
       const { collections } = await syncLauncherCollections(
@@ -173,6 +191,7 @@ export function registerIpcHandlers(): void {
             force: true,
           },
         );
+        await applyIconPaths(settings.steamUserId, games, artwork);
       }
 
       const { collections } = await syncLauncherCollections(

@@ -42,11 +42,12 @@ export async function listAssets(
   apiKey: string,
   dimensions?: string,
 ): Promise<GridOption[]> {
-  // Icons on SteamGridDB are overwhelmingly .ico, not png/jpeg — excluding that mime left
-  // `listAssets('icons', ...)` empty for almost every game.
+  // The /icons endpoint only ever serves png or ico — asking it for jpeg too makes the whole
+  // request fail with "Invalid mime type" (confirmed by hand against the real API), which is why
+  // icons silently never downloaded even after excluding the jpeg-vs-ico mismatch below.
   const mimes =
     kind === 'icons'
-      ? 'image/png,image/jpeg,image/vnd.microsoft.icon'
+      ? 'image/png,image/vnd.microsoft.icon'
       : 'image/png,image/jpeg';
   const query = new URLSearchParams({ mimes });
   if (dimensions) query.set('dimensions', dimensions);

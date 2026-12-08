@@ -281,6 +281,33 @@ export async function updateGamesInSteam(
   return { updated, backupPath };
 }
 
+/**
+ * Sets the shortcut's own "icon" field to a local downloaded file — this is what Steam's non-Steam
+ * games list (sidebar) actually renders next to the name; it's unrelated to the grid-system
+ * `_icon.ext` file used by the modern library view, which only needs to exist on disk with the
+ * right filename. Without this, the list icon stays blank even though that icon art was downloaded.
+ */
+export async function setShortcutIcons(
+  steamUserId: string,
+  updates: { game: DetectedGame; iconPath: string }[],
+): Promise<void> {
+  if (updates.length === 0) return;
+  const filePath = shortcutsVdfPath(steamUserId);
+  const existing = await readShortcuts(steamUserId);
+
+  let changed = false;
+  for (const { game, iconPath } of updates) {
+    const idx = findExistingShortcutIndex(existing, game);
+    if (idx === -1 || existing[idx].icon === iconPath) continue;
+    existing[idx] = { ...existing[idx], icon: iconPath };
+    changed = true;
+  }
+  if (!changed) return;
+
+  backupShortcuts(steamUserId);
+  await writeFile(filePath, { shortcuts: existing });
+}
+
 /** Removes already-added shortcuts matching `games` from shortcuts.vdf. */
 export async function removeGamesFromSteam(
   steamUserId: string,

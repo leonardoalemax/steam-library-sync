@@ -42,6 +42,16 @@ function hasExistingGridArt(gridDir: string, legacyId: bigint): boolean {
   );
 }
 
+/** Path of the already-downloaded icon file for this game, if any — so a skipped re-fetch still reports it for setShortcutIcons to wire up. */
+function existingIconPath(
+  gridDir: string,
+  legacyId: bigint,
+): string | undefined {
+  return ['.ico', '.png', '.jpg', '.jpeg']
+    .map((ext) => path.join(gridDir, `${legacyId}_icon${ext}`))
+    .find((p) => fs.existsSync(p));
+}
+
 async function searchAndListGrids(
   title: string,
   apiKey: string,
@@ -134,15 +144,18 @@ export async function applyArtwork(
     };
   }
 
+  let iconPath: string | undefined;
   for (const spec of OTHER_ASSET_SPECS) {
     try {
       const assets = await listAssets(spec.kind, sgdbId, apiKey);
       const url = assets[0]?.url;
       if (!url) continue;
-      await downloadToFile(
-        url,
-        path.join(gridDir, `${legacyId}${spec.suffix}${extensionFromUrl(url)}`),
+      const dest = path.join(
+        gridDir,
+        `${legacyId}${spec.suffix}${extensionFromUrl(url)}`,
       );
+      await downloadToFile(url, dest);
+      if (spec.kind === 'icons') iconPath = dest;
     } catch {
       // best-effort; the grid image chosen by the user already landed
     }
@@ -166,7 +179,7 @@ export async function applyArtwork(
     // best-effort; Big Picture art is a nice-to-have, not the main library view
   }
 
-  return { gameId: game.id, ok: true };
+  return { gameId: game.id, ok: true, iconPath };
 }
 
 /**
@@ -189,11 +202,13 @@ export async function fetchArtworkForGame(
     return { gameId: game.id, ok: false, message: NOT_READY_MESSAGE };
   }
   const { legacyId } = shortcutIdsFromAppId(appId);
-  if (
-    !options.force &&
-    hasExistingGridArt(steamGridDir(steamUserId), legacyId)
-  ) {
-    return { gameId: game.id, ok: true };
+  const gridDir = steamGridDir(steamUserId);
+  if (!options.force && hasExistingGridArt(gridDir, legacyId)) {
+    return {
+      gameId: game.id,
+      ok: true,
+      iconPath: existingIconPath(gridDir, legacyId),
+    };
   }
 
   const preview = await previewArtwork(game, apiKey);
