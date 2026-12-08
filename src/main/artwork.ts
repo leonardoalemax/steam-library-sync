@@ -31,7 +31,7 @@ const OTHER_ASSET_SPECS: OtherAssetSpec[] = [
 ];
 
 function extensionFromUrl(url: string): string {
-  const match = /\.(png|jpe?g)(?:\?|$)/i.exec(url);
+  const match = /\.(png|jpe?g|ico)(?:\?|$)/i.exec(url);
   return match ? `.${match[1].toLowerCase()}` : '.png';
 }
 

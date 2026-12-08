@@ -42,7 +42,13 @@ export async function listAssets(
   apiKey: string,
   dimensions?: string,
 ): Promise<GridOption[]> {
-  const query = new URLSearchParams({ mimes: 'image/png,image/jpeg' });
+  // Icons on SteamGridDB are overwhelmingly .ico, not png/jpeg — excluding that mime left
+  // `listAssets('icons', ...)` empty for almost every game.
+  const mimes =
+    kind === 'icons'
+      ? 'image/png,image/jpeg,image/vnd.microsoft.icon'
+      : 'image/png,image/jpeg';
+  const query = new URLSearchParams({ mimes });
   if (dimensions) query.set('dimensions', dimensions);
   const data = await apiGet<{ success: boolean; data?: AssetEntry[] }>(
     `/${kind}/game/${gameId}?${query.toString()}`,

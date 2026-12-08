@@ -21,7 +21,11 @@ export function writeHydraPcScript(
   const lines = [
     '#!/bin/sh',
     `# ${path.basename(opts.exePath)}, launched via umu-run reusing the Wine prefix Hydra Launcher already set up.`,
-    `export GAMEID=${shQuote(opts.appId)}`,
+    // umu-launcher's protonfixes expects a dash in GAMEID — it blindly does
+    // `game_id.split('-')[1]` to derive STEAM_COMPAT_APP_ID, which crashes with an
+    // IndexError on a bare numeric id (confirmed against our own run and against Hydra
+    // Launcher's own umu invocation log, which uses this same "umu-<id>" form).
+    `export GAMEID=${shQuote(`umu-${opts.appId}`)}`,
   ];
   if (opts.winePrefix) {
     lines.push(`export WINEPREFIX=${shQuote(opts.winePrefix)}`);
